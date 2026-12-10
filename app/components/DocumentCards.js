@@ -15,6 +15,7 @@ import TrackedVideoPlayer from "./TrackedVideoPlayer";
 import ProtectedPdfViewer from "./ProtectedPdfViewer";
 import VideoThumbnail from "./VideoThumbnail";
 import "../videos/videos.css";
+import { isOpenDoc } from "../../lib/openDocs";
 import "./openDocs.css";
 
 const DROUSSY_WHATSAPP = "21651510183";
@@ -97,7 +98,7 @@ export function ContentCard({ item, locked, isLoggedIn, showGrade, showSection, 
       <div className="vid-thumb">
         <VideoThumbnail video={item} />
         {badge && <span className={`vid-duration ${pdf ? "vid-badge-pdf" : ""}`}>{badge}</span>}
-        {item.isOpen === true && (
+        {isOpenDoc(item) && (
           <span className="vid-free-badge" title="Document gratuit : accessible à tous, sans abonnement">
             Gratuit
           </span>
@@ -193,7 +194,7 @@ export function PlayerModal({ video, onClose, linkTeacher = true, freeCta = fals
       try {
         const idToken = await auth.currentUser?.getIdToken();
         // No account: only open (free) videos can be played — the server checks.
-        if (!idToken && video.isOpen !== true) throw new Error("Connecte-toi pour regarder cette vidéo.");
+        if (!idToken && !isOpenDoc(video)) throw new Error("Connecte-toi pour regarder cette vidéo.");
         const res = await fetch(`/api/videos/${video.id}/play`, {
           method: "POST",
           headers: idToken ? { Authorization: `Bearer ${idToken}` } : {},
@@ -281,7 +282,7 @@ export function PdfReaderModal({ pdf, onClose, linkTeacher = true, freeCta = fal
         {subject}
       </p>
       <div className="vid-reader">
-        <ProtectedPdfViewer docId={pdf.id} isOpen={pdf.isOpen === true} />
+        <ProtectedPdfViewer docId={pdf.id} isOpen={isOpenDoc(pdf)} />
       </div>
       {freeCta && <FreeDocBanner isLoggedIn={isLoggedIn} />}
     </Modal>

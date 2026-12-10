@@ -13,6 +13,7 @@ import "./profil.css";
 const DROUSSY_WHATSAPP = "21651510183";
 const DAY_MS = 24 * 60 * 60 * 1000;
 const EXPIRING_SOON_DAYS = 30; // "expire bientôt" + renew button from 30 days before the end
+const MONTHLY_EXPIRING_SOON_DAYS = 5; // same, for the monthly subscription
 
 const waLink = (text) => `https://wa.me/${DROUSSY_WHATSAPP}?text=${encodeURIComponent(text)}`;
 
@@ -31,8 +32,9 @@ function formatPhone(d = "") {
 
 /**
  * Everything the subscription card shows, from subscriptionStatus().
- * Only dates are shown — never the hidden documents counter
- * (except during the free trial, whose 30 documents are part of the offer).
+ * Only dates are shown — never the hidden documents counter of the monthly
+ * and yearly subscriptions (except during the free trial, whose 30 documents
+ * are part of the offer).
  */
 function describeSubscription(status, now = Date.now()) {
   if (!status) return null;
@@ -68,7 +70,8 @@ function describeSubscription(status, now = Date.now()) {
       cta: subscribe,
     };
   }
-  const expiringSoon = state === "active" && daysLeft !== null && daysLeft <= EXPIRING_SOON_DAYS;
+  const expiringSoon =
+    state === "active" && daysLeft !== null && daysLeft <= (status.monthly ? MONTHLY_EXPIRING_SOON_DAYS : EXPIRING_SOON_DAYS);
 
   // Share of the subscription period already gone (time only).
   let elapsedPct = null;
@@ -79,8 +82,8 @@ function describeSubscription(status, now = Date.now()) {
   if (state === "active") {
     return {
       tone: expiringSoon ? "soon" : "active",
-      pill: expiringSoon ? "⏳ Expire bientôt" : "✅ Actif",
-      title: "Ton abonnement est actif",
+      pill: expiringSoon ? "⏳ Expire bientôt" : status.monthly ? "📅 Mensuel" : "✅ Annuel",
+      title: status.monthly ? "Ton abonnement mensuel est actif" : "Ton abonnement est actif",
       text: "Tu as accès à toutes les vidéos et à tous les PDF de Droussy TN.",
       startedAt,
       endsAt,
@@ -121,7 +124,7 @@ function describeSubscription(status, now = Date.now()) {
     tone: "none",
     pill: "Aucun abonnement",
     title: "Tu n'as pas encore d'abonnement",
-    text: "Abonne-toi pour débloquer toutes les vidéos et tous les PDF. En attendant, les documents gratuits sont ouverts à tous.",
+    text: "Abonne-toi pour débloquer toutes les vidéos et tous les PDF.",
     startedAt: null,
     endsAt: null,
     daysLeft: null,
@@ -242,7 +245,7 @@ export default function ProfilePage() {
 
               <div className="profil-plan-actions">
                 <Link href="/" className="profil-btn profil-btn-primary">
-                  {sub.tone === "active" || sub.tone === "soon" ? "▶ Accéder aux documents" : "Voir les documents gratuits"}
+                  {sub.tone === "active" || sub.tone === "soon" ? "▶ Accéder aux documents" : "Voir les documents"}
                 </Link>
                 {sub.cta && (
                   <a href={sub.cta.href} target="_blank" rel="noopener noreferrer" className="profil-btn profil-btn-ghost">

@@ -41,17 +41,9 @@ import LoadingSpinner from "../components/LoadingSpinner";
 import VideoThumbnail from "../components/VideoThumbnail";
 import { PlayerModal, PdfReaderModal } from "../components/DocumentCards";
 import { getSubjectEmoji } from "../../lib/videoDisplay";
-import {
-  OPEN_DOCS_MIN,
-  OPEN_DOCS_MAX,
-  OPEN_DOC_ALIVE_STATUSES,
-  OPEN_DOC_TOGGLE_STATUSES,
-  OPEN_DOC_MESSAGES,
-} from "../../lib/openDocs";
 import "../homePage.css";
 import "./enseignantPage.css";
 import "./teacherPreview.css";
-import "./teacherOpenDocs.css";
 
 const TEACHER_WHATSAPP = "21651510183";
 const WHATSAPP_MESSAGE = "Bonjour Droussy TN, je souhaite devenir enseignant sur la plateforme.";
@@ -182,8 +174,6 @@ export default function EnseignantDashboard() {
   const [editingVideo, setEditingVideo] = useState(null);
   const [deletingVideo, setDeletingVideo] = useState(null);
   const [previewing, setPreviewing] = useState(null); // own video / PDF opened on the dashboard (never counted)
-  const [openNotice, setOpenNotice] = useState(null); // { kind: "ok" | "error", text } — free / paid switch
-  const [togglingId, setTogglingId] = useState(null);
   const [infoOpen, setInfoOpen] = useState(false);
 
   useEffect(() => {
@@ -266,11 +256,6 @@ export default function EnseignantDashboard() {
     return () => clearTimeout(t);
   }, [successMsg]);
 
-  useEffect(() => {
-    if (!openNotice) return;
-    const t = setTimeout(() => setOpenNotice(null), 7000);
-    return () => clearTimeout(t);
-  }, [openNotice]); 
   // ---- Earnings account (fresh read: balance changes as students watch) ----
   const [account, setAccount] = useState(null);
   const [payouts, setPayouts] = useState([]);
@@ -305,12 +290,6 @@ export default function EnseignantDashboard() {
   function handleUploaded(video) {
     setMyVideos((prev) => [video, ...prev.filter((v) => v.id !== video.id)]);
     setModalOpen(false);
-    if (video.isOpen === true) {
-      setOpenNotice({
-        kind: "ok",
-        text: "🎁 Ton premier document est gratuit : ouvert à tous, c'est ta vitrine pour attirer des élèves. Tu pourras choisir un autre document gratuit depuis le menu ⋮.",
-      });
-    }
     if (isPdf(video)) {
       setSuccessMsg(
         REQUIRE_REVIEW
@@ -326,51 +305,19 @@ export default function EnseignantDashboard() {
     );
   }
 
-  function handleEdited(id, title) {
-    setMyVideos((prev) => prev.map((v) => (v.id === id ? { ...v, title } : v)));
+  function handleEdited(id, changes) {
+    setMyVideos((prev) => prev.map((v) => (v.id === id ? { ...v, ...changes } : v)));
     setEditingVideo(null);
-    setSuccessMsg("Titre mis à jour ✅");
+    setSuccessMsg("Document mis à jour ✅");
   }
 
-  function handleDeleted(id, openReplacementId = null) {
+  function handleDeleted(id) {
     const wasPdf = isPdf(myVideos.find((v) => v.id === id));
-    const replacement = openReplacementId && myVideos.find((v) => v.id === openReplacementId);
-    setMyVideos((prev) =>
-      prev.filter((v) => v.id !== id).map((v) => (v.id === openReplacementId ? { ...v, isOpen: true } : v))
-    );
+    setMyVideos((prev) => prev.filter((v) => v.id !== id));
     setDeletingVideo(null);
     setSuccessMsg(wasPdf ? "PDF supprimé." : "Vidéo supprimée.");
-    if (replacement) {
-      setOpenNotice({
-        kind: "ok",
-        text: `🎁 « ${replacement.title} » est maintenant gratuit, pour garder au moins ${OPEN_DOCS_MIN} document gratuit.`,
-      });
-    }
   }
 
-  // Free (open) ↔ paid. The server keeps every teacher between 1 and 3 open documents.
-  async function handleToggleOpen(v) {
-    const open = v.isOpen !== true;
-    // Same rules as the server, checked first so the answer is instant.
-    if (open && openCount >= OPEN_DOCS_MAX) return setOpenNotice({ kind: "error", text: OPEN_DOC_MESSAGES.max });
-    if (!open && openCount <= OPEN_DOCS_MIN) return setOpenNotice({ kind: "error", text: OPEN_DOC_MESSAGES.min });
-
-    setTogglingId(v.id);
-    try {
-      const data = await apiRequest(`/api/videos/${v.id}/open`, { body: { open } });
-      setMyVideos((prev) => prev.map((x) => (x.id === v.id ? { ...x, isOpen: data.isOpen } : x)));
-      setOpenNotice({
-        kind: "ok",
-        text: data.isOpen
-          ? `🎁 « ${v.title} » est gratuit : tout le monde peut ${isPdf(v) ? "le lire" : "la regarder"}, même sans compte.`
-          : `🔒 « ${v.title} » est de nouveau réservé aux abonnés.`,
-      });
-    } catch (err) {
-      setOpenNotice({ kind: "error", text: err.message });
-    } finally {
-      setTogglingId(null);
-    }
-  } 
   function handleInfoSaved(publicProfile) {
     setAccount((prev) => ({ ...(prev || {}), publicProfile: { ...(prev?.publicProfile || {}), ...publicProfile } }));
     setInfoOpen(false);
@@ -394,7 +341,6 @@ export default function EnseignantDashboard() {
   const publishedCount = myVideos.filter((v) => v.status === "published").length;
   const waitingCount = myVideos.filter((v) => ["uploading", "encoding", "pending"].includes(v.status)).length;
   const pdfCount = myVideos.filter(isPdf).length;
-  const openCount = myVideos.filter((v) => v.isOpen === true && OPEN_DOC_ALIVE_STATUSES.includes(v.status)).length;
   const videoCount = myVideos.length - pdfCount;
   const visibleItems =
     listFilter === "all" ? myVideos : myVideos.filter((v) => contentTypeOf(v) === listFilter);
@@ -577,12 +523,6 @@ export default function EnseignantDashboard() {
           )}
         </div>
 
-        {openNotice && (
-          <p className={`ens-open-notice ens-open-notice-${openNotice.kind}`} role="status">
-            {openNotice.text}
-          </p>
-        )}
-
         {videosLoading ? (
           <LoadingSpinner />
         ) : videosError ? (
@@ -628,11 +568,6 @@ export default function EnseignantDashboard() {
                   setOpenMenuId(null);
                   setPreviewing(v);
                 }}
-                toggling={togglingId === v.id}
-                onToggleOpen={() => {
-                  setOpenMenuId(null);
-                  handleToggleOpen(v);
-                }}
               />
             ))}
           </div>
@@ -672,14 +607,12 @@ export default function EnseignantDashboard() {
 // A video can be played once Bunny has finished encoding it; a PDF once its file is checked.
 const PREVIEWABLE_STATUSES = ["pending", "published", "rejected"];
 
-function TeacherVideoCard({ video, menuOpen, onToggleMenu, onCloseMenu, onEdit, onDelete, onPreview, onToggleOpen, toggling }) {
+function TeacherVideoCard({ video, menuOpen, onToggleMenu, onCloseMenu, onEdit, onDelete, onPreview }) {
   const trimestre = TRIMESTRES.find((t) => t.id === video.trimestre);
   const pdf = isPdf(video);
   const canPreview = PREVIEWABLE_STATUSES.includes(video.status || "published");
   const category = pdf ? getPdfCategory(video.pdfCategory) : null;
   const menuRef = useRef(null);
-  const isOpen = video.isOpen === true && OPEN_DOC_ALIVE_STATUSES.includes(video.status);
-  const canToggleOpen = OPEN_DOC_TOGGLE_STATUSES.includes(video.status);
 
   // Close the menu on outside click or Escape.
   useEffect(() => {
@@ -723,12 +656,6 @@ function TeacherVideoCard({ video, menuOpen, onToggleMenu, onCloseMenu, onEdit, 
           <span className="ens-video-duration">{formatDuration(video.durationSec)}</span>
         )}
 
-        {isOpen && (
-          <span className="vid-free-badge" title="Document gratuit : ouvert à tous, non rémunéré">
-            Gratuit
-          </span>
-        )}
-
         {canPreview && (
           <button
             type="button"
@@ -766,27 +693,8 @@ function TeacherVideoCard({ video, menuOpen, onToggleMenu, onCloseMenu, onEdit, 
                 <span aria-hidden="true">{pdf ? "📖" : "▶️"}</span> {pdf ? "Lire le PDF" : "Regarder la vidéo"}
               </button>
             )}
-            {canToggleOpen && (
-              <button
-                type="button"
-                role="menuitem"
-                className="ens-video-menu-item"
-                onClick={onToggleOpen}
-                disabled={toggling}
-              >
-                {isOpen ? (
-                  <>
-                    <span aria-hidden="true">🔒</span> Rendre payant
-                  </>
-                ) : (
-                  <>
-                    <span aria-hidden="true">🎁</span> Rendre gratuit
-                  </>
-                )}
-              </button>
-            )}
             <button type="button" role="menuitem" className="ens-video-menu-item" onClick={onEdit}>
-              <span aria-hidden="true">✏️</span> Modifier le titre
+              <span aria-hidden="true">✏️</span> Modifier
             </button>
             <button
               type="button"
@@ -990,8 +898,8 @@ function DeleteVideoModal({ video, onClose, onDeleted }) {
     setDeleting(true);
     setError(null);
     try {
-      const data = await apiRequest(`/api/videos/${video.id}`, { method: "DELETE" });
-      onDeleted(video.id, data.openReplacementId || null);
+      await apiRequest(`/api/videos/${video.id}`, { method: "DELETE" });
+      onDeleted(video.id);
     } catch (err) {
       setError(err.message);
       setDeleting(false);
@@ -1040,7 +948,8 @@ function DeleteVideoModal({ video, onClose, onDeleted }) {
 
 // =========================================================
 // PUBLISH / EDIT MODAL
-// In edit mode, everything is shown read-only except the title.
+// In edit mode: title, level, specialization, subject and trimestre can change
+// (the file and the PDF type stay — to change them, publish a new document).
 // =========================================================
 
 function PublishVideoModal({ open, onClose, user, onUploaded, editVideo, onEdited, initialType }) {
@@ -1052,7 +961,6 @@ function PublishVideoModal({ open, onClose, user, onUploaded, editVideo, onEdite
 
   // PDF-only fields
   const [pdfCategoryId, setPdfCategoryId] = useState(PDF_CATEGORIES[0].id);
-  const [pdfTrimestre, setPdfTrimestre] = useState("");
   const [hasCorrection, setHasCorrection] = useState(false);
   const [pdfFile, setPdfFile] = useState(null);
   const [checkingPdf, setCheckingPdf] = useState(false);
@@ -1063,6 +971,7 @@ function PublishVideoModal({ open, onClose, user, onUploaded, editVideo, onEdite
   const [specializationId, setSpecializationId] = useState("");
   const [subjectId, setSubjectId] = useState("");
   const [title, setTitle] = useState("");
+  const [trimestre, setTrimestre] = useState(""); // required for every document — kept between publications
 
   const [videoFile, setVideoFile] = useState(null);
   const [durationSec, setDurationSec] = useState(0);
@@ -1088,10 +997,14 @@ function PublishVideoModal({ open, onClose, user, onUploaded, editVideo, onEdite
   const inAppBrowser = typeof window !== "undefined" && isInAppBrowser();
   const needsSpecialization = GRADES_WITH_SPECIALIZATION.has(gradeId);
   const subjectsForGrade = getSubjectsForGrade(gradeId); 
-  // Pre-fill the title when editing.
+  // Pre-fill the form with the document being edited.
   useEffect(() => {
     if (open && editVideo) {
       setTitle(editVideo.title || "");
+      setGradeId(editVideo.gradeId || ALL_GRADES[0].id);
+      setSpecializationId(editVideo.specializationId || "");
+      setSubjectId(editVideo.subjectId || "");
+      setTrimestre(TRIMESTRES.some((t) => t.id === Number(editVideo.trimestre)) ? String(editVideo.trimestre) : "");
       setError(null);
     }
   }, [open, editVideo]);
@@ -1171,7 +1084,6 @@ function PublishVideoModal({ open, onClose, user, onUploaded, editVideo, onEdite
     setResumable(null);
     setPdfFile(null);
     setPdfCategoryId(PDF_CATEGORIES[0].id);
-    setPdfTrimestre("");
     setHasCorrection(false);
     createdRef.current = null;
     if (pickInputRef.current) pickInputRef.current.value = "";
@@ -1308,7 +1220,6 @@ function PublishVideoModal({ open, onClose, user, onUploaded, editVideo, onEdite
   // ---- PDF publish: create doc → PUT to Bunny Storage → server checks the file ----
   async function handleSubmitPdf(cleanTitle) {
     if (!pdfCategory) return setError("Choisissez le type de document.");
-    if (pdfCategory.needsTrimestre && !pdfTrimestre) return setError("Choisissez le trimestre de ce devoir.");
     if (!pdfFile) return setError("Ajoutez le fichier PDF.");
     if (checkingPdf) return setError("Vérification du PDF en cours, patientez une seconde.");
 
@@ -1335,7 +1246,7 @@ function PublishVideoModal({ open, onClose, user, onUploaded, editVideo, onEdite
         subjectName: subject?.name || "",
         subjectEmoji: subject?.emoji || "📚",
         category: pdfCategory.id,
-        trimestre: pdfCategory.needsTrimestre ? Number(pdfTrimestre) : null,
+        trimestre: Number(trimestre),
         hasCorrection,
         fileName: pdfFile.name,
         fileSize: pdfFile.size,
@@ -1398,26 +1309,44 @@ function PublishVideoModal({ open, onClose, user, onUploaded, editVideo, onEdite
     }
   }
 
-  // ---- Edit mode: only the title changes ----
-  async function handleSaveTitle(e) {
+  // ---- Edit mode: title, level, specialization, subject, trimestre ----
+  async function handleSaveEdit(e) {
     e.preventDefault();
     setError(null);
     const cleanTitle = title.trim().replace(/\s+/g, " ");
     if (cleanTitle.length < TITLE_MIN) {
       return setError(`Écrivez un titre clair pour la leçon (${TITLE_MIN} caractères minimum).`);
     }
-    if (cleanTitle === editVideo.title) {
+    const fileTitleError = cleanTitle !== editVideo.title ? fileNameTitleError(cleanTitle) : null;
+    if (fileTitleError) return setError(fileTitleError);
+    if (!subjectId) return setError("Choisissez une matière.");
+    if (needsSpecialization && !specializationId) return setError("Choisissez une spécialité pour ce niveau.");
+    if (!trimestre) return setError("Choisissez le trimestre de ce document.");
+
+    const body = {
+      title: cleanTitle,
+      gradeId,
+      specializationId: needsSpecialization ? specializationId : null,
+      subjectId,
+      trimestre: Number(trimestre),
+    };
+    const unchanged =
+      body.title === editVideo.title &&
+      body.gradeId === editVideo.gradeId &&
+      (body.specializationId || null) === (editVideo.specializationId || null) &&
+      body.subjectId === editVideo.subjectId &&
+      body.trimestre === Number(editVideo.trimestre);
+    if (unchanged) {
       handleClose();
       return;
     }
-    const fileTitleError = fileNameTitleError(cleanTitle);
-    if (fileTitleError) return setError(fileTitleError);
+
     setSubmitting(true);
     try {
-      const data = await apiRequest(`/api/videos/${editVideo.id}`, { method: "PATCH", body: { title: cleanTitle } });
+      const data = await apiRequest(`/api/videos/${editVideo.id}`, { method: "PATCH", body });
       setSubmitting(false);
       resetForm();
-      onEdited(editVideo.id, data.title || cleanTitle);
+      onEdited(editVideo.id, data.document || { title: cleanTitle });
     } catch (err) {
       setError(err.message);
       setSubmitting(false);
@@ -1494,6 +1423,7 @@ function PublishVideoModal({ open, onClose, user, onUploaded, editVideo, onEdite
     if (fileTitleError) return setError(fileTitleError);
     if (!subjectId) return setError("Choisissez une matière.");
     if (needsSpecialization && !specializationId) return setError("Choisissez une spécialité pour ce niveau.");
+    if (!trimestre) return setError("Choisissez le trimestre de ce document.");
     if (pdfMode) return handleSubmitPdf(cleanTitle);
     if (!videoFile) return setError("Ajoutez le fichier vidéo.");
     if (checkingVideo) return setError("Vérification de la vidéo en cours, patientez une seconde.");
@@ -1525,6 +1455,7 @@ function PublishVideoModal({ open, onClose, user, onUploaded, editVideo, onEdite
         subjectId,
         subjectName: subject?.name || "",
         subjectEmoji: subject?.emoji || "📚",
+        trimestre: Number(trimestre),
         clientDurationSec: Math.round(durationSec),
       });
       createdRef.current = created;
@@ -1621,11 +1552,11 @@ function PublishVideoModal({ open, onClose, user, onUploaded, editVideo, onEdite
             <p className="ens-modal-desc">
               {isEdit
                 ? isPdf(editVideo)
-                  ? "Seul le titre peut être modifié. Pour changer le niveau, la matière ou le fichier, publiez un nouveau PDF."
-                  : "Seul le titre peut être modifié. Pour changer le niveau, la matière ou la vidéo, publiez une nouvelle vidéo."
+                  ? "Modifiez le titre, le niveau, la matière ou le trimestre. Pour changer le fichier ou le type de document, publiez un nouveau PDF."
+                  : "Modifiez le titre, le niveau, la matière ou le trimestre. Pour changer la vidéo, publiez une nouvelle vidéo."
                 : pdfMode
-                ? "Choisissez le niveau, la matière, le type de document, puis ajoutez votre PDF."
-                : "Choisissez le niveau, la matière, puis ajoutez votre vidéo."}
+                ? "Choisissez le niveau, la matière, le trimestre, le type de document, puis ajoutez votre PDF."
+                : "Choisissez le niveau, la matière, le trimestre, puis ajoutez votre vidéo."}
             </p>
           </div>
           <button
@@ -1640,28 +1571,79 @@ function PublishVideoModal({ open, onClose, user, onUploaded, editVideo, onEdite
         </div> 
         {isEdit ? (
           /* ---------- EDIT MODE ---------- */
-          <form onSubmit={handleSaveTitle} className="ens-modal-form">
+          <form onSubmit={handleSaveEdit} className="ens-modal-form">
             <div className="ens-form-grid">
               <label className="ens-field">
                 <span className="ens-field-label">Niveau</span>
-                <input value={editVideo.gradeName || ""} disabled readOnly className="ens-input" />
+                <select
+                  value={gradeId}
+                  onChange={(e) => setGradeId(e.target.value)}
+                  disabled={submitting}
+                  className="ens-select"
+                >
+                  {GRADE_GROUPS.map((group) => (
+                    <optgroup key={group.levelName} label={group.levelName}>
+                      {group.grades.map((g) => (
+                        <option key={g.id} value={g.id}>
+                          {g.name}
+                        </option>
+                      ))}
+                    </optgroup>
+                  ))}
+                </select>
               </label>
 
-              {editVideo.specializationName && (
+              {needsSpecialization && (
                 <label className="ens-field">
                   <span className="ens-field-label">Spécialité</span>
-                  <input value={editVideo.specializationName} disabled readOnly className="ens-input" />
+                  <select
+                    value={specializationId}
+                    onChange={(e) => setSpecializationId(e.target.value)}
+                    disabled={submitting}
+                    className="ens-select"
+                  >
+                    <option value="">— Choisir —</option>
+                    {SPECIALIZATIONS.map((s) => (
+                      <option key={s.id} value={s.id}>
+                        {s.name}
+                      </option>
+                    ))}
+                  </select>
                 </label>
               )}
 
               <label className="ens-field">
                 <span className="ens-field-label">Matière</span>
-                <input
-                  value={`${getSubjectEmoji(editVideo.subjectId, editVideo.subjectEmoji)} ${editVideo.subjectName || ""}`.trim()}
-                  disabled
-                  readOnly
-                  className="ens-input"
-                />
+                <select
+                  value={subjectId}
+                  onChange={(e) => setSubjectId(e.target.value)}
+                  disabled={submitting}
+                  className="ens-select"
+                >
+                  {subjectsForGrade.map((s) => (
+                    <option key={s.id} value={s.id}>
+                      {s.emoji} {s.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+
+              <label className="ens-field">
+                <span className="ens-field-label">Trimestre</span>
+                <select
+                  value={trimestre}
+                  onChange={(e) => setTrimestre(e.target.value)}
+                  required
+                  disabled={submitting}
+                  className="ens-select"
+                >
+                  <option value="">— Choisir —</option>
+                  {TRIMESTRES.map((t) => (
+                    <option key={t.id} value={t.id}>
+                      {t.label}
+                    </option>
+                  ))}
+                </select>
               </label>
 
               {isPdf(editVideo) && getPdfCategory(editVideo.pdfCategory) && (
@@ -1792,6 +1774,24 @@ function PublishVideoModal({ open, onClose, user, onUploaded, editVideo, onEdite
                   ))}
                 </select>
               </label> 
+              <label className="ens-field">
+                <span className="ens-field-label">Trimestre *</span>
+                <select
+                  value={trimestre}
+                  onChange={(e) => setTrimestre(e.target.value)}
+                  required
+                  disabled={submitting || !!resumable}
+                  className="ens-select"
+                >
+                  <option value="">— Choisir —</option>
+                  {TRIMESTRES.map((t) => (
+                    <option key={t.id} value={t.id}>
+                      {t.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+
               <label className="ens-field ens-field-full">
                 <span className="ens-field-label">Titre de la leçon *</span>
                 <input
@@ -1832,24 +1832,6 @@ function PublishVideoModal({ open, onClose, user, onUploaded, editVideo, onEdite
                     </select>
                   </label>
 
-                  {pdfCategory?.needsTrimestre && (
-                    <label className="ens-field">
-                      <span className="ens-field-label">Trimestre</span>
-                      <select
-                        value={pdfTrimestre}
-                        onChange={(e) => setPdfTrimestre(e.target.value)}
-                        disabled={submitting}
-                        className="ens-select"
-                      >
-                        <option value="">— Choisir —</option>
-                        {TRIMESTRES.map((t) => (
-                          <option key={t.id} value={t.id}>
-                            {t.label}
-                          </option>
-                        ))}
-                      </select>
-                    </label>
-                  )} 
                   <label className="ens-check ens-field-full">
                     <input
                       type="checkbox"

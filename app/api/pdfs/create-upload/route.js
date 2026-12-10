@@ -1,7 +1,6 @@
 import { adminDb, requireTeacher, jsonError, FieldValue } from "../../../../lib/videoServer";
 import { presignPdfUpload, pdfKeyFor } from "../../../../lib/bunnyStorage";
 import { cleanTitle, normalizeText, buildSearchKeywords } from "../../../../lib/videoText";
-import { shouldOpenNewDoc } from "../../../../lib/openDocsServer";
 import {
   TITLE_MIN,
   TITLE_MAX,
@@ -27,7 +26,7 @@ function str(value, max = 120) {
  * POST /api/pdfs/create-upload
  * Body: { title, gradeId, gradeName, specializationId?, specializationName?,
  *         subjectId, subjectName, subjectEmoji, category, hasCorrection,
- *         trimestre?, fileName, fileSize }
+ *         trimestre, fileName, fileSize }
  * → creates the Firestore doc (status "uploading") and returns a presigned
  *   URL the browser PUTs the PDF to, directly on Bunny Storage.
  */
@@ -65,7 +64,7 @@ export async function POST(request) {
   if (!gradeId || !gradeName) return jsonError("Niveau manquant.");
   if (!subjectId || !subjectName) return jsonError("Matière manquante.");
   if (!category) return jsonError("Choisissez le type de document.");
-  if (category.needsTrimestre && !trimestre) return jsonError("Choisissez le trimestre de ce devoir.");
+  if (!trimestre) return jsonError("Choisissez le trimestre du document.");
   if (fileSize <= 0) return jsonError("Fichier PDF manquant.");
   if (fileSize > MAX_PDF_BYTES) {
     return jsonError(`Le PDF ne doit pas dépasser ${Math.round(MAX_PDF_BYTES / (1024 * 1024))} Mo.`);
@@ -92,9 +91,6 @@ export async function POST(request) {
     console.error("Bunny Storage presign failed", err);
     return jsonError("Le service de stockage est indisponible. Réessayez dans un instant.", 502);
   }
-
-  // First document of the teacher (no open document yet) → open (free) automatically.
-  const isOpen = await shouldOpenNewDoc(db, teacher.uid);
 
   const payload = {
     type: CONTENT_TYPES.PDF,
@@ -124,7 +120,7 @@ export async function POST(request) {
     thumbnailPublicId: null,
     views: 0,
     monthlyViews: {},
-    isOpen, // open (free) document: anyone can read it, never paid or counted
+    isOpen: false, // free documents were removed (Dec 2026): every document is for subscribers
     status: VIDEO_STATUS.UPLOADING,
     createdAt: FieldValue.serverTimestamp(),
     updatedAt: FieldValue.serverTimestamp(),

@@ -13,10 +13,7 @@
 //   status: "published", publishedAt, reviewedAt, updatedAt
 // The document then appears in the catalog right away.
 //
-// "reject" sets status: "rejected" (+ rejectionReason, reviewedAt). If the
-// rejected document was the teacher's free (open) one and he has none left,
-// his oldest published document becomes free — same rule as the platform
-// (lib/openDocs.js: every teacher keeps at least 1 free document).
+// "reject" sets status: "rejected" (+ rejectionReason, reviewedAt).
 
 require("dotenv").config();
 const admin = require("firebase-admin");
@@ -32,10 +29,6 @@ if (!admin.apps.length) {
 }
 const db = admin.firestore();
 const { FieldValue } = admin.firestore;
-
-// Same values as lib/openDocs.js
-const OPEN_DOCS_MIN = 1;
-const OPEN_ALIVE = ["uploading", "encoding", "pending", "published"];
 
 // ---------- Helpers ----------
 
@@ -95,28 +88,9 @@ function printDocs(docs, title) {
       niveau: short(d.gradeName, 16),
       matière: short(d.subjectName, 16),
       taille: isPdf(d) ? `${d.pageCount || "?"} pages` : fmtDuration(d.durationSec),
-      gratuit: d.isOpen ? "🔓 oui" : "",
       envoyé: fmtDate(d.uploadedAt || d.createdAt),
     }))
   );
-}
-
-/** Teacher has no free document left → his oldest published (or pending) one becomes free. */
-async function ensureOpenDoc(teacherId) {
-  const openSnap = await db.collection("videos").where("teacherId", "==", teacherId).where("isOpen", "==", true).get();
-  if (openSnap.docs.filter((d) => OPEN_ALIVE.includes(d.data().status)).length >= OPEN_DOCS_MIN) return null;
-
-  const snap = await db.collection("videos").where("teacherId", "==", teacherId).where("status", "in", ["published", "pending"]).get();
-  if (snap.empty) return null;
-  const byAge = [...snap.docs].sort((a, b) => ms(a.data().createdAt) - ms(b.data().createdAt));
-  const pick = byAge.find((d) => d.data().status === "published") || byAge[0];
-  await pick.ref.update({
-    isOpen: true,
-    openChangedAt: FieldValue.serverTimestamp(),
-    openAutoReason: "replacement",
-    updatedAt: FieldValue.serverTimestamp(),
-  });
-  return { id: pick.id, ...pick.data() };
 }
 
 /** Changes one document's status inside a transaction, only if it is still "pending". */
@@ -176,8 +150,7 @@ async function publish(args) {
         id: s.id,
         titre: short(s.data().title),
         statut: `pending → ${s.data().status}`,
-        gratuit: s.data().isOpen ? "🔓 oui" : "",
-        publié: fmtDate(s.data().publishedAt),
+          publié: fmtDate(s.data().publishedAt),
       }))
     );
   }
@@ -206,14 +179,6 @@ async function reject(args) {
       if (err.skip) console.log(`   ↷ ${d.id} ignoré : ${err.skip}`);
       else console.error(`   ✖ ${d.id} : ${err.message}`);
     }
-  }
-
-  // A refused free document → the teacher keeps at least one free document.
-  const teachers = [...new Set(done.filter((d) => d.isOpen).map((d) => d.teacherId))];
-  for (const t of teachers) {
-    const rep = await ensureOpenDoc(t);
-    if (rep) console.log(`   🔓 ${rep.teacherName || t} : « ${short(rep.title, 50)} » devient son document gratuit.`);
-    else console.log(`   ℹ️  ${t} : aucun autre document — son prochain envoi sera gratuit automatiquement.`);
   }
 
   console.log(`\n✅ ${done.length} document(s) refusé(s).\n`);

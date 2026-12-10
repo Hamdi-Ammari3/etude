@@ -40,7 +40,7 @@ export function AccessModal({ item, reason, onClose }) {
     none: {
       icon: "🔓",
       title: "Débloque tous les documents",
-      text: `Avec l'abonnement, tu ouvres les vidéos et les PDF de tous les niveaux et de toutes les matières, pour ${SUBSCRIPTION_PRICE_DT} DT par an.`,
+      text: `Avec l'abonnement, tu ouvres les vidéos et les PDF de tous les niveaux et de toutes les matières : ${SUBSCRIPTION_PRICE_DT} DT par an, ou au mois.`,
       cta: (
         <a href={subscribeHref("new")} target="_blank" rel="noopener noreferrer" className="vid-btn-primary">
           💬 S'abonner

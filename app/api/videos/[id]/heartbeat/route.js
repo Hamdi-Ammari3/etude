@@ -62,9 +62,6 @@ export const dynamic = "force-dynamic";
     return jsonError("Accès refusé.", 403);
   }
 
-  // Open (free) videos are never counted or paid — nothing to track.
-  if (video.isOpen === true) return Response.json({ counted: false, tracking: false });
-
   // Only real students on published videos generate paid views.
   // Teachers previewing their own video and admins are never counted.
   // Free-trial students are never counted either: teachers are not paid for

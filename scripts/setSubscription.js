@@ -4,7 +4,9 @@
 //   node scripts/setSubscription.js show <phone>
 //       → subscription, documents opened / quota, end date, last opened documents
 //   node scripts/setSubscription.js activate <phone> [--months 12] [--quota 1000]
-//       → new subscription (or renewal): counter back to 0, ends in N months
+//       → new yearly subscription (or renewal): counter back to 0, ends in N months
+//   node scripts/setSubscription.js activate <phone> --monthly
+//       → new monthly subscription (or renewal): 1 month, 100 documents
 //   node scripts/setSubscription.js add-quota <phone> <n>
 //       → adds n documents to the current subscription (gesture, compensation…)
 //   node scripts/setSubscription.js cancel <phone>
@@ -35,6 +37,9 @@ const { FieldValue, Timestamp } = admin.firestore;
 // Same values as lib/subscription.js
 const DOC_QUOTA = 1000;
 const SUBSCRIPTION_MONTHS = 12;
+const MONTHLY_QUOTA = 100;
+const MONTHLY_MONTHS = 1;
+const PLAN_LABELS = { trial: "🧪 essai", monthly: "📅 mensuel", paid: "💳 annuel" };
 
 // ---------- Helpers ----------
 
@@ -78,7 +83,7 @@ function describe(data) {
   }
   const ended = s.endsAt && (s.endsAt.toMillis ? s.endsAt.toMillis() : new Date(s.endsAt).getTime()) <= Date.now();
   const state = s.active === false ? "⏸️ suspendu" : ended ? "⏰ expiré" : "✅ actif";
-  return `${state} · ${s.used || 0} / ${s.quota || DOC_QUOTA} documents ouverts · du ${fmtDate(s.startedAt)} au ${fmtDate(s.endsAt)} · cycle ${s.cycleId}`;
+  return `${state} · ${PLAN_LABELS[s.plan] || PLAN_LABELS.paid} · ${s.used || 0} / ${s.quota || DOC_QUOTA} documents ouverts · du ${fmtDate(s.startedAt)} au ${fmtDate(s.endsAt)} · cycle ${s.cycleId}`;
 }
 
 // ---------- Commands ----------
@@ -103,13 +108,14 @@ async function show(phone) {
 }
 
 async function activate(phone, args) {
-  const months = argValue(args, "--months", SUBSCRIPTION_MONTHS);
-  const quota = argValue(args, "--quota", DOC_QUOTA);
+  const monthly = args.includes("--monthly");
+  const months = argValue(args, "--months", monthly ? MONTHLY_MONTHS : SUBSCRIPTION_MONTHS);
+  const quota = argValue(args, "--quota", monthly ? MONTHLY_QUOTA : DOC_QUOTA);
   const { uid, ref, data } = await loadStudent(phone);
   if (data.role === "teacher") throw new Error("Ce compte est un enseignant.");
 
   const now = new Date();
-  const cycleId = `c${now.getTime()}`;
+  const cycleId = `${monthly ? "m" : "c"}${now.getTime()}`;
   const subscription = {
     active: true,
     cycleId,
@@ -117,9 +123,9 @@ async function activate(phone, args) {
     used: 0,
     startedAt: Timestamp.fromDate(now),
     endsAt: Timestamp.fromDate(addMonths(now, months)),
-    // Always a paid plan: also turns a free-trial account into a paid one
+    // Always a paying plan: also turns a free-trial account into a paying one
     // (set with merge keeps nested fields, so "trial" must be overwritten).
-    plan: "paid",
+    plan: monthly ? "monthly" : "paid",
     updatedAt: FieldValue.serverTimestamp(),
   };
 
@@ -211,6 +217,7 @@ if (!commands[command]) {
     "Usage :\n" +
       "  node scripts/setSubscription.js show <phone>\n" +
       "  node scripts/setSubscription.js activate <phone> [--months 12] [--quota 1000]\n" +
+      "  node scripts/setSubscription.js activate <phone> --monthly\n" +
       "  node scripts/setSubscription.js add-quota <phone> <n>\n" +
       "  node scripts/setSubscription.js cancel <phone>\n" +
       "  node scripts/setSubscription.js migrate-legacy [--write]"

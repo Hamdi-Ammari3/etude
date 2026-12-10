@@ -15,7 +15,7 @@ import { DB } from "../../lib/firebaseConfig";
 import { useUser } from "../../lib/auth";
 import { ALL_GRADES, GRADE_GROUPS, GRADES_WITH_SPECIALIZATION, SPECIALIZATIONS } from "../../lib/liveGrades";
 import { ALL_SUBJECTS, getSubjectsForGrade } from "../../lib/liveSubjects";
-import { CONTENT_TYPES, contentTypeOf, PDF_CATEGORIES, getPdfCategory } from "../../lib/videoConfig";
+import { CONTENT_TYPES, contentTypeOf, PDF_CATEGORIES, getPdfCategory, TRIMESTRES } from "../../lib/videoConfig";
 import LoadingSpinner from "./LoadingSpinner";
 import { ContentCard, PlayerModal, PdfReaderModal } from "./DocumentCards";
 import { AccessModal } from "./AccessModal";
@@ -51,6 +51,10 @@ const TYPE_FILTERS = [
   { id: CONTENT_TYPES.PDF, label: "📄 PDF" },
 ];
 
+// Whole year ↔ one trimestre (same buttons as the old "Tous / Gratuits" filter).
+const TRIMESTRE_FILTERS = [{ id: "all", label: "Tous les trimestres" }, ...TRIMESTRES];
+const isTrimestre = (n) => TRIMESTRES.some((t) => t.id === n);
+
 // ---------- Helpers ----------
 
 function gradeById(id) {
@@ -71,15 +75,15 @@ function countLabel(n, type) {
 }
 
 /** Firestore filters for the current view (published only — what the rules allow). */
-function filterConstraints({ grade, section, subject, type, docCategory, teacherId, free }) {
+function filterConstraints({ grade, section, subject, type, docCategory, trimestre = "all", teacherId }) {
   const c = [where("status", "==", "published")];
   if (teacherId) c.push(where("teacherId", "==", teacherId));
-  if (free) c.push(where("isOpen", "==", true)); // "Gratuit" filter
   if (grade !== "all") c.push(where("gradeId", "==", grade));
   if (section !== "all") c.push(where("specializationId", "==", section));
   if (type !== "all") c.push(where("type", "==", type));
   if (type === CONTENT_TYPES.PDF && docCategory !== "all") c.push(where("pdfCategory", "==", docCategory));
   if (subject !== "all") c.push(where("subjectId", "==", subject));
+  if (trimestre !== "all") c.push(where("trimestre", "==", trimestre));
   return c;
 } 
 // No orderBy: documents come in Firestore's natural order (by document id),
@@ -158,25 +162,26 @@ async function countMany(entries) {
 // A chip/option is shown when it has documents (or its count failed to load).
 const hasDocs = (counts, key) => !counts || counts.get(key) == null || counts.get(key) > 0; 
 // Home page of the platform (app/page.js) — the documents catalog.
-// Filters live in the URL (?niveau=col-7&type=pdf&doc=serie&matiere=maths&q=fractions)
+// Filters live in the URL (?niveau=col-7&type=pdf&doc=serie&matiere=maths&trimestre=2&q=fractions)
 // so the back button, refresh and shared links keep the same view. We use the
 // History API directly to avoid Next's useSearchParams Suspense requirement.
 function readUrlFilters() {
   if (typeof window === "undefined") return {};
   const p = new URLSearchParams(window.location.search);
   const type = p.get("type");
+  const trimestre = Number(p.get("trimestre"));
   return {
     grade: p.get("niveau") || null,
     section: p.get("section") || "all",
     subject: p.get("matiere") || "all",
     type: type === CONTENT_TYPES.VIDEO || type === CONTENT_TYPES.PDF ? type : "all",
     docCategory: p.get("doc") || "all",
+    trimestre: isTrimestre(trimestre) ? trimestre : "all",
     q: (p.get("q") || "").slice(0, 80),
-    free: p.get("gratuit") === "1",
   };
 }
 
-function writeUrlFilters({ grade, section, subject, type, docCategory, q, free }) {
+function writeUrlFilters({ grade, section, subject, type, docCategory, trimestre, q }) {
   if (typeof window === "undefined") return;
   const p = new URLSearchParams();
   if (grade && grade !== "all") p.set("niveau", grade);
@@ -184,8 +189,8 @@ function writeUrlFilters({ grade, section, subject, type, docCategory, q, free }
   if (type === CONTENT_TYPES.PDF && docCategory !== "all") p.set("doc", docCategory);
   if (section !== "all") p.set("section", section);
   if (subject !== "all") p.set("matiere", subject);
+  if (trimestre !== "all") p.set("trimestre", String(trimestre));
   if (q) p.set("q", q);
-  if (free) p.set("gratuit", "1");
   const qs = p.toString();
   const next = `${window.location.pathname}${qs ? `?${qs}` : ""}`;
   if (next !== `${window.location.pathname}${window.location.search}`) {
@@ -214,7 +219,7 @@ export default function DocumentsCatalog({ teacherId = null, title = null }) {
   const [subject, setSubject] = useState("all");
   const [type, setType] = useState("all"); // all | video | pdf
   const [docCategory, setDocCategory] = useState("all"); // PDF type (cours, série…)
-  const [freeOnly, setFreeOnly] = useState(false); // "Gratuit" filter: open documents only
+  const [trimestre, setTrimestre] = useState("all"); // all | 1 | 2 | 3
   const [searchInput, setSearchInput] = useState(""); // what the student types
   const [searchQuery, setSearchQuery] = useState(""); // what was submitted (Enter / button)
   const [filtersReady, setFiltersReady] = useState(false);
@@ -257,9 +262,9 @@ export default function DocumentsCatalog({ teacherId = null, title = null }) {
     setSubject(fromUrl.subject);
     setType(fromUrl.type);
     setDocCategory(fromUrl.docCategory);
+    setTrimestre(fromUrl.trimestre);
     setSearchInput(fromUrl.q);
     setSearchQuery(fromUrl.q);
-    setFreeOnly(!!fromUrl.free);
     setFiltersReady(true);
   }, [hydrated, filtersReady]);
 
@@ -329,7 +334,7 @@ export default function DocumentsCatalog({ teacherId = null, title = null }) {
   useEffect(() => {
     if (!filtersReady) return;
     let cancelled = false;
-    const scope = filterConstraints({ grade, section, subject: "all", type: "all", docCategory: "all", teacherId, free: freeOnly });
+    const scope = filterConstraints({ grade, section, subject: "all", type: "all", docCategory: "all", trimestre, teacherId });
     countMany([
       [CONTENT_TYPES.VIDEO, [...scope, where("type", "==", CONTENT_TYPES.VIDEO)]],
       [CONTENT_TYPES.PDF, [...scope, where("type", "==", CONTENT_TYPES.PDF)]],
@@ -346,19 +351,19 @@ export default function DocumentsCatalog({ teacherId = null, title = null }) {
     return () => {
       cancelled = true;
     };
-  }, [filtersReady, grade, section, freeOnly]); 
+  }, [filtersReady, grade, section, trimestre]); 
   // Subjects for the current level + section + type.
   useEffect(() => {
     if (!filtersReady) return;
     let cancelled = false;
-    const scope = filterConstraints({ grade, section, subject: "all", type, docCategory: "all", teacherId, free: freeOnly });
+    const scope = filterConstraints({ grade, section, subject: "all", type, docCategory: "all", trimestre, teacherId });
     countMany(subjectCandidates.map((s) => [s.id, [...scope, where("subjectId", "==", s.id)]])).then(
       (m) => !cancelled && setSubjectCounts(m)
     );
     return () => {
       cancelled = true;
     };
-  }, [filtersReady, grade, section, type, subjectCandidates, freeOnly]);
+  }, [filtersReady, grade, section, type, trimestre, subjectCandidates]);
 
   // PDF types (Cours, Série…) on the PDF tab, for the current level + section + subject.
   useEffect(() => {
@@ -367,14 +372,14 @@ export default function DocumentsCatalog({ teacherId = null, title = null }) {
       return;
     }
     let cancelled = false;
-    const scope = filterConstraints({ grade, section, subject, type: CONTENT_TYPES.PDF, docCategory: "all", teacherId, free: freeOnly });
+    const scope = filterConstraints({ grade, section, subject, type: CONTENT_TYPES.PDF, docCategory: "all", trimestre, teacherId });
     countMany(PDF_CATEGORIES.map((c) => [c.id, [...scope, where("pdfCategory", "==", c.id)]])).then(
       (m) => !cancelled && setDocCategoryCounts(m)
     );
     return () => {
       cancelled = true;
     };
-  }, [filtersReady, grade, section, subject, type, freeOnly]);
+  }, [filtersReady, grade, section, subject, type, trimestre]);
 
   // A PDF type with no documents for the new filters falls back to "all".
   useEffect(() => {
@@ -406,8 +411,8 @@ export default function DocumentsCatalog({ teacherId = null, title = null }) {
   const gradesWithContent = gradeCounts ? [...gradeCounts.values()].filter((n) => n > 0).length : null;
 
   const filters = useMemo(
-    () => ({ grade, section, subject, type, docCategory, q: searchQuery, free: freeOnly }),
-    [grade, section, subject, type, docCategory, searchQuery, freeOnly]
+    () => ({ grade, section, subject, type, docCategory, trimestre, q: searchQuery }),
+    [grade, section, subject, type, docCategory, trimestre, searchQuery]
   );
 
   // ---- Load the first 40 whenever the filters change ----
@@ -524,7 +529,7 @@ export default function DocumentsCatalog({ teacherId = null, title = null }) {
     (section !== "all" ? 1 : 0) +
     (subject !== "all" ? 1 : 0) +
     (type !== "all" ? 1 : 0) +
-    (freeOnly ? 1 : 0) +
+    (trimestre !== "all" ? 1 : 0) +
     (currentDocCategory ? 1 : 0);
   const shownTotal = total ?? items.length;
 
@@ -589,7 +594,7 @@ export default function DocumentsCatalog({ teacherId = null, title = null }) {
     setSubject("all");
     setType("all");
     setDocCategory("all");
-    setFreeOnly(false);
+    setTrimestre("all");
   }
 
   function clearFilters() {
@@ -598,7 +603,7 @@ export default function DocumentsCatalog({ teacherId = null, title = null }) {
     setSubject("all");
     setType("all");
     setDocCategory("all");
-    setFreeOnly(false);
+    setTrimestre("all");
   }
 
 
@@ -742,21 +747,18 @@ export default function DocumentsCatalog({ teacherId = null, title = null }) {
               ))}
             </div>
 
-            {/* All documents ↔ free ones only: two clear buttons, one always selected. */}
-            <div className="cat-access" role="radiogroup" aria-label="Accès aux documents">
-              {[
-                { id: false, label: "Tous les documents" },
-                { id: true, label: "Gratuits" },
-              ].map((a) => (
+            {/* Whole year ↔ one trimestre: buttons, one always selected. */}
+            <div className="cat-access" role="radiogroup" aria-label="Trimestre">
+              {TRIMESTRE_FILTERS.map((t) => (
                 <button
-                  key={String(a.id)}
+                  key={t.id}
                   type="button"
                   role="radio"
-                  aria-checked={freeOnly === a.id}
-                  onClick={() => setFreeOnly(a.id)}
-                  className={`cat-access-option ${freeOnly === a.id ? "cat-access-option-active" : ""}`}
+                  aria-checked={trimestre === t.id}
+                  onClick={() => setTrimestre(t.id)}
+                  className={`cat-access-option ${trimestre === t.id ? "cat-access-option-active" : ""}`}
                 >
-                  {a.label}
+                  {t.label}
                 </button>
               ))}
             </div>
@@ -799,7 +801,7 @@ export default function DocumentsCatalog({ teacherId = null, title = null }) {
         {/* Visitors: one short line, so the first cards stay on the first screen */}
         {!user && (
           <div className="vid-login-strip">
-            <span>👋 Essaie les documents gratuits, ou connecte-toi pour tout ouvrir.</span>
+            <span>👋 Connecte-toi pour ouvrir les vidéos et les PDF.</span>
             <Link href="/login" className="vid-login-strip-btn">
               Connexion
             </Link>
@@ -838,7 +840,7 @@ export default function DocumentsCatalog({ teacherId = null, title = null }) {
                   <>
                     {currentGrade ? `${gradeEmoji(currentGrade.id)} ${currentGrade.name}` : "Tous les niveaux"}
                     {currentSubject && <span className="vid-results-accent"> · {currentSubject.name}</span>}
-                    {freeOnly && <span className="vid-results-accent"> · Gratuits</span>}
+                    {trimestre !== "all" && <span className="vid-results-accent"> · Trimestre {trimestre}</span>}
                   </>
                 )}
               </h2>
@@ -858,7 +860,7 @@ export default function DocumentsCatalog({ teacherId = null, title = null }) {
                 <EmptyState emoji="🔎" title={`Aucun résultat pour « ${searchQuery} »`}>
                   Essaie un autre mot : le nom de la leçon, la matière ou l'enseignant.
                   <br />
-                  {(grade !== "all" || subject !== "all" || type !== "all" || section !== "all") && (
+                  {(grade !== "all" || subject !== "all" || type !== "all" || section !== "all" || trimestre !== "all") && (
                     <button type="button" onClick={searchEverywhere} className="vid-btn-secondary">
                       Chercher dans tous les niveaux
                     </button>

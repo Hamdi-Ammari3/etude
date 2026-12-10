@@ -1,6 +1,5 @@
 import { createBunnyVideo, deleteBunnyVideo, buildTusSignature, bunnyConfig } from "../../../../lib/bunny";
 import { adminDb, requireTeacher, jsonError, FieldValue } from "../../../../lib/videoServer";
-import { shouldOpenNewDoc } from "../../../../lib/openDocsServer";
 import {
   TITLE_MIN,
   TITLE_MAX,
@@ -59,7 +58,7 @@ export async function POST(request) {
   const subjectEmoji = cleanString(body.subjectEmoji, 8) || "📚";
   const specializationId = cleanString(body.specializationId, 40) || null;
   const specializationName = cleanString(body.specializationName, 60) || null;
-  // Trimestre is optional — null when the form doesn't ask for it.
+  // Trimestre is required (1, 2 or 3).
   const trimestreRaw = Number(body.trimestre);
   const trimestre = TRIMESTRES.some((t) => t.id === trimestreRaw) ? trimestreRaw : null;
   const clientDurationSec = Math.max(0, Math.round(Number(body.clientDurationSec) || 0));
@@ -67,6 +66,7 @@ export async function POST(request) {
   if (title.length < TITLE_MIN) return jsonError("Le titre est trop court.");
   if (!gradeId || !gradeName) return jsonError("Niveau manquant.");
   if (!subjectId || !subjectName) return jsonError("Matière manquante.");
+  if (!trimestre) return jsonError("Choisissez le trimestre de la vidéo.");
   // Every video uses the shared default thumbnail (set on the server, so the
   // browser can't point it anywhere else). thumbnailPublicId stays null so
   // deleting a video never deletes the shared image.
@@ -89,9 +89,6 @@ export async function POST(request) {
   if (openUploads.size >= MAX_OPEN_UPLOADS) {
     return jsonError("Trop d'envois en cours. Attendez la fin de vos envois précédents.", 429);
   }
-
-  // First document of the teacher (no open document yet) → open (free) automatically.
-  const isOpen = await shouldOpenNewDoc(db, teacher.uid);
 
   // ---- Create the empty video on Bunny ----
   let bunnyVideoId;
@@ -127,7 +124,7 @@ export async function POST(request) {
     durationSec: clientDurationSec, // provisional — replaced by Bunny's real length after encoding
     views: 0,
     monthlyViews: {},
-    isOpen, // open (free) document: anyone can watch it, never paid or counted
+    isOpen: false, // free documents were removed (Dec 2026): every document is for subscribers
     status: VIDEO_STATUS.UPLOADING,
     createdAt: FieldValue.serverTimestamp(),
     updatedAt: FieldValue.serverTimestamp(),

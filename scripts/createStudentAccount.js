@@ -22,11 +22,14 @@ const db = getFirestore(app);
 // EDIT THESE FOR EACH NEW ACCOUNT ------------------------------------------
 const NAME = "Mohamed Cherif";
 const RAW_PHONE = "23761433";
-const MONTHS = 12; // subscription length
+const PLAN = "paid"; // "paid" = yearly (12 months, 1000 documents) · "monthly" = 1 month, 100 documents
 // ---------------------------------------------------------------------------
 
-// Same value as DOC_QUOTA in lib/subscription.js (never shown to students).
-const DOC_QUOTA = 1000;
+// Same values as lib/subscription.js (PLANS).
+const PLANS = {
+  paid: { months: 12, quota: 1000, cyclePrefix: "c", label: "Abonnement annuel" }, // 1000 = hidden limit
+  monthly: { months: 1, quota: 100, cyclePrefix: "m", label: "Abonnement mensuel" }, // 100 = hidden limit
+};
 
 function generatePin() {
   return String(Math.floor(1000 + Math.random() * 9000));
@@ -52,9 +55,11 @@ async function createAccount() {
     throw new Error(`Account already exists for ${canonicalPhone} (uid: ${uid})`);
   }
 
+  const plan = PLANS[PLAN];
+  if (!plan) throw new Error(`PLAN inconnu : ${PLAN} (paid | monthly)`);
   const pin = generatePin();
   const now = new Date();
-  const endsAt = addMonths(now, MONTHS);
+  const endsAt = addMonths(now, plan.months);
 
   await db.collection("users").doc(uid).set({
     name: NAME,
@@ -63,8 +68,9 @@ async function createAccount() {
     role: "student",
     subscription: {
       active: true,
-      cycleId: `c${now.getTime()}`,
-      quota: DOC_QUOTA,
+      plan: PLAN,
+      cycleId: `${plan.cyclePrefix}${now.getTime()}`,
+      quota: plan.quota,
       used: 0,
       startedAt: Timestamp.fromDate(now),
       endsAt: Timestamp.fromDate(endsAt),
@@ -76,7 +82,7 @@ async function createAccount() {
   console.log(`  Name:    ${NAME}`);
   console.log(`  Phone:   ${canonicalPhone}  (send as-is, no +216 needed for login)`);
   console.log(`  PIN:     ${pin}`);
-  console.log(`  Abonnement valable jusqu'au ${formatDate(endsAt)}`);
+  console.log(`  ${plan.label} valable jusqu'au ${formatDate(endsAt)}`);
   console.log(`  → Send these lines to the parent via WhatsApp.`);
 }
 

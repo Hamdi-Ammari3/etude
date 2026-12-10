@@ -67,11 +67,10 @@ export async function POST(request, { params }) {
   const role = user.role || profile.role || null;
   if (!canWatchVideo({ ...profile, uid: user.uid, role }, pdf)) return jsonError("Accès refusé.", 403);
 
-  // Only real students on published, paid (not open) PDFs generate paid reads.
+  // Only real students on published PDFs generate paid reads.
   // Free-trial students never do: teachers are not paid for trial reads.
   const countable =
     pdf.status === "published" &&
-    pdf.isOpen !== true &&
     pdf.teacherId !== user.uid &&
     role !== "teacher" &&
     role !== "admin" &&
